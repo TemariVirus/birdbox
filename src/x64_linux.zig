@@ -1,0 +1,285 @@
+const std = @import("std");
+const syscalls = std.os.linux.syscalls.X64;
+const Writer = std.Io.Writer;
+
+const R32 = enum(u4) {
+    eax = 0,
+    ecx = 1,
+    edx = 2,
+    ebx = 3,
+    esp = 4,
+    ebp = 5,
+    esi = 6,
+    edi = 7,
+    r8d = 8,
+    r9d = 9,
+    r10d = 10,
+    r11d = 11,
+    r12d = 12,
+    r13d = 13,
+    r14d = 14,
+    r15d = 15,
+
+    pub fn isHigh(self: R32) bool {
+        return @intFromEnum(self) > 7;
+    }
+
+    pub fn bits(self: R32) u3 {
+        return @truncate(@intFromEnum(self));
+    }
+};
+
+const R64 = enum(u4) {
+    rax = 0,
+    rcx = 1,
+    rdx = 2,
+    rbx = 3,
+    rsp = 4,
+    rbp = 5,
+    rsi = 6,
+    rdi = 7,
+    r8 = 8,
+    r9 = 9,
+    r10 = 10,
+    r11 = 11,
+    r12 = 12,
+    r13 = 13,
+    r14 = 14,
+    r15 = 15,
+
+    pub fn isHigh(self: R64) bool {
+        return @intFromEnum(self) > 7;
+    }
+
+    pub fn bits(self: R64) u3 {
+        return @truncate(@intFromEnum(self));
+    }
+};
+
+/// Register embedded into opcode byte.
+const OpReg = packed struct(u8) {
+    reg: u3,
+    opcode: u5,
+};
+
+const Rex = packed struct(u8) {
+    b: bool = false,
+    x: bool = false,
+    r: bool = false,
+    w: bool = false,
+    unused4: u4 = 0x4,
+};
+
+// TODO: remove if not needed
+const Rex2 = packed struct(u16) {
+    unused0: u8 = 0xD5,
+    b3: bool = false,
+    x3: bool = false,
+    r3: bool = false,
+    w: bool = false,
+    b4: bool = false,
+    x4: bool = false,
+    r4: bool = false,
+    m0: bool = false,
+};
+
+const AddrMode = enum(u2) {
+    /// Memory address in register
+    mem0 = 0,
+    /// Memory address in register + 1 byte
+    mem1 = 1,
+    /// Memory address in register + 4 bytes
+    mem4 = 2,
+    /// Register direct
+    reg = 3,
+};
+
+const ModRM = packed struct(u8) {
+    /// Register/memory
+    src: u3,
+    /// Register
+    dst: u3,
+    /// Addressing mode of `src`
+    mod: AddrMode,
+};
+
+const ModMR = packed struct(u8) {
+    /// Register/memory
+    dst: u3,
+    /// Register
+    src: u3,
+    /// Addressing mode of `dst`
+    mod: AddrMode,
+};
+
+const Instruction = union(enum) {
+    mov_r32_imm32: struct { R32, u32 },
+    mov_r64_imm64: struct { R64, u64 },
+    mov_r64_r64: struct { R64, R64 },
+    inc_m8: R64,
+    inc_r64: R64,
+    dec_m8: R64,
+    dec_r64: R64,
+    /// Sign-extended
+    or_r64_imm8: struct { R64, u8 },
+    xor_r32_r32: struct { R32, R32 },
+    syscall: void,
+};
+
+const data_pointer: R64 = .rbx;
+
+fn emit(w: *Writer, self: Instruction) Writer.Error!void {
+    emit: switch (self) {
+        .mov_r32_imm32 => |in| {
+            if (in.@"0".isHigh()) {
+                try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh() }));
+            }
+            try w.writeByte(@bitCast(OpReg{
+                .opcode = 0xB8 >> 3,
+                .reg = in.@"0".bits(),
+            }));
+            try w.writeInt(u32, in.@"1", .little);
+        },
+        .mov_r64_imm64 => |in| {
+            if (in.@"1" <= std.math.maxInt(u32)) {
+                // Upper 32 bits are zeroed out automatically
+                continue :emit .{ .mov_r32_imm32 = .{
+                    @enumFromInt(@intFromEnum(in.@"0")),
+                    @intCast(in.@"1"),
+                } };
+            }
+
+            try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .w = true }));
+            try w.writeByte(@bitCast(OpReg{
+                .opcode = 0xB8 >> 3,
+                .reg = in.@"0".bits(),
+            }));
+            try w.writeInt(u64, in.@"1", .little);
+        },
+        .mov_r64_r64 => |in| {
+            try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .r = in.@"1".isHigh(), .w = true }));
+            try w.writeByte('\x89'); // Opcode
+            try w.writeByte(@bitCast(ModMR{
+                .mod = .reg,
+                .dst = in.@"0".bits(),
+                .src = in.@"1".bits(),
+            }));
+        },
+        .inc_m8 => |r| {
+            if (r.isHigh()) {
+                try w.writeByte(@bitCast(Rex{ .b = r.isHigh() }));
+            }
+            try w.writeByte('\xFE'); // Opcode
+            try w.writeByte(@bitCast(ModMR{
+                .mod = .mem0,
+                .dst = r.bits(),
+                .src = 0,
+            }));
+        },
+        .inc_r64 => |r| {
+            try w.writeByte(@bitCast(Rex{ .b = r.isHigh(), .w = true }));
+            try w.writeByte('\xFF'); // Opcode
+            try w.writeByte(@bitCast(ModMR{
+                .mod = .reg,
+                .dst = r.bits(),
+                .src = 0,
+            }));
+        },
+        .dec_m8 => |r| {
+            if (r.isHigh()) {
+                try w.writeByte(@bitCast(Rex{ .b = r.isHigh() }));
+            }
+            try w.writeByte('\xFE'); // Opcode
+            try w.writeByte(@bitCast(ModMR{
+                .mod = .mem0,
+                .dst = r.bits(),
+                .src = 1,
+            }));
+        },
+        .dec_r64 => |r| {
+            try w.writeByte(@bitCast(Rex{ .b = r.isHigh(), .w = true }));
+            try w.writeByte('\xFF'); // Opcode
+            try w.writeByte(@bitCast(ModMR{
+                .mod = .reg,
+                .dst = r.bits(),
+                .src = 1,
+            }));
+        },
+        .or_r64_imm8 => |in| {
+            try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .w = true }));
+            try w.writeByte('\x83'); // Opcode
+            try w.writeByte(@bitCast(ModMR{
+                .mod = .reg,
+                .dst = in.@"0".bits(),
+                .src = 1,
+            }));
+            try w.writeByte(in[1]);
+        },
+        .xor_r32_r32 => |in| {
+            if (in.@"0".isHigh() or in.@"1".isHigh()) {
+                try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .r = in.@"1".isHigh() }));
+            }
+            try w.writeByte('\x31'); // Opcode
+            try w.writeByte(@bitCast(ModRM{
+                .mod = .reg,
+                .dst = in.@"0".bits(),
+                .src = in.@"1".bits(),
+            }));
+        },
+        .syscall => try w.writeAll("\x0F\x05"),
+    }
+}
+
+/// Emits the prologue to set up registers and memory cells
+pub fn prologue(w: *Writer, data_size: u64) Writer.Error!void {
+    try alloc(w, data_size);
+    try emit(w, .{ .mov_r64_r64 = .{ data_pointer, .rax } });
+}
+
+/// Allocates `len` bytes of memory, storing the start of the allocation in rax.
+fn alloc(w: *Writer, len: u64) Writer.Error!void {
+    try emit(w, .{ .mov_r32_imm32 = .{ .eax, @intFromEnum(syscalls.mmap) } });
+    try emit(w, .{ .xor_r32_r32 = .{ .edi, .edi } }); // Address = 0
+    try emit(w, .{ .mov_r64_imm64 = .{ .rsi, len } }); // Length
+    try emit(w, .{ .mov_r32_imm32 = .{ .edx, 0x03 } }); // Prot = RW
+    try emit(w, .{ .mov_r32_imm32 = .{ .r10d, 0x22 } }); // Flags = PRIVATE | ANNONYMOUS
+    try emit(w, .{ .or_r64_imm8 = .{ .r8, @bitCast(@as(i8, -1)) } }); // fd = -1
+    try emit(w, .{ .xor_r32_r32 = .{ .r9d, .r9d } }); // offset = 0
+    try emit(w, .syscall);
+}
+
+/// Emits an instruction to increment the data pointer by one.
+pub fn incPtr(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .inc_r64 = data_pointer });
+}
+
+/// Emits an instruction to decrement the data pointer by one.
+pub fn decPtr(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .dec_r64 = data_pointer });
+}
+
+/// Emits an instruction to increment the current cell by one.
+pub fn inc(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .inc_m8 = data_pointer });
+}
+
+/// Emits an instruction to decrement the current cell by one.
+pub fn dec(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .dec_m8 = data_pointer });
+}
+
+/// Emits an instruction to output the current cell to stdout.
+pub fn putChar(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .mov_r32_imm32 = .{ .eax, @intFromEnum(syscalls.write) } });
+    try emit(w, .{ .mov_r32_imm32 = .{ .edi, std.os.linux.STDOUT_FILENO } }); // fd
+    try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
+    try emit(w, .{ .mov_r32_imm32 = .{ .edx, 1 } }); // Count = 1
+    try emit(w, .syscall);
+}
+
+/// Emits a syscall to exit with status code 0.
+pub fn exit(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .xor_r32_r32 = .{ .edi, .edi } });
+    try emit(w, .{ .mov_r32_imm32 = .{ .eax, @intFromEnum(syscalls.exit) } });
+    try emit(w, .syscall);
+}

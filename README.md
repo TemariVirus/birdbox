@@ -28,7 +28,7 @@ Characters other than the above commands are silently ignored by the compiler. Y
 
 ## TODO
 
-- [ ] implement all commands in x64 Linux backend
+- [x] implement all commands in x64 Linux backend
 - [ ] compiler frontend
 - [ ] examples
 - [ ] PE/COFF binaries for Windows?

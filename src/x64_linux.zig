@@ -123,8 +123,17 @@ const Instruction = union(enum) {
     dec_m8: R64,
     dec_r64: R64,
     /// Sign-extended
-    or_r64_imm8: struct { R64, u8 },
+    or_r64_imm8: struct { R64, i8 },
     xor_r32_r32: struct { R32, R32 },
+    cmp_m8_imm8: struct { R64, u8 },
+    jz_rel8: i8,
+    jnz_rel8: i8,
+    jz_rel32: i32,
+    jnz_rel32: i32,
+    // TODO: which call to use?
+    // call_rel32: struct { i32 },
+    // call_r64: struct { R64 },
+    ret: void,
     syscall: void,
 };
 
@@ -159,7 +168,7 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
                 } };
             }
             if (in.@"1" == std.math.maxInt(u64)) {
-                continue :emit .{ .or_r64_imm8 = .{ in.@"0", std.math.maxInt(u8) } };
+                continue :emit .{ .or_r64_imm8 = .{ in.@"0", -1 } };
             }
 
             try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .w = true }));
@@ -226,7 +235,7 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
                 .dst = in.@"0".bits(),
                 .src = 1,
             }));
-            try w.writeByte(in[1]);
+            try w.writeByte(@bitCast(in.@"1"));
         },
         .xor_r32_r32 => |in| {
             if (in.@"0".isHigh() or in.@"1".isHigh()) {
@@ -239,6 +248,35 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
                 .src = in.@"1".bits(),
             }));
         },
+        .cmp_m8_imm8 => |in| {
+            if (in.@"0".isHigh()) {
+                try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh() }));
+            }
+            try w.writeByte('\x80'); // Opcode
+            try w.writeByte(@bitCast(ModRM{
+                .mod = .mem0,
+                .dst = 7,
+                .src = in.@"0".bits(),
+            }));
+            try w.writeByte(in.@"1");
+        },
+        .jz_rel8 => |rel| {
+            try w.writeByte('\x74'); // Opcode
+            try w.writeByte(@bitCast(rel));
+        },
+        .jnz_rel8 => |rel| {
+            try w.writeByte('\x75'); // Opcode
+            try w.writeByte(@bitCast(rel));
+        },
+        .jz_rel32 => |rel| {
+            try w.writeAll("\x0F\x84"); // Opcode
+            try w.writeInt(i32, rel, .little);
+        },
+        .jnz_rel32 => |rel| {
+            try w.writeAll("\x0F\x85"); // Opcode
+            try w.writeInt(i32, rel, .little);
+        },
+        .ret => try w.writeByte(0xC3),
         .syscall => try w.writeAll("\x0F\x05"),
     }
 }
@@ -247,6 +285,7 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
 pub fn prologue(w: *Writer, data_size: u64) Writer.Error!void {
     try alloc(w, data_size);
     try emit(w, .{ .mov_r64_r64 = .{ data_pointer, .rax } });
+    // TODO: make routines for putChar and getChar?
 }
 
 /// Allocates `len` bytes of memory, storing the start of the allocation in rax.
@@ -297,6 +336,34 @@ pub fn getChar(w: *Writer) Writer.Error!void {
     try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
     try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count = 1
     try emit(w, .syscall);
+}
+
+/// Emits instructions to jump to the offset (in bytes) of the current cell is 0.
+/// The last instruction is the jump.
+pub fn startBlock8(w: *Writer, offset: i8) Writer.Error!void {
+    try emit(w, .{ .cmp_m8_imm8 = .{ data_pointer, 0 } });
+    try emit(w, .{ .jz_rel8 = offset });
+}
+
+/// Emits instructions to jump to the offset (in bytes) of the current cell is 0.
+/// The last instruction is the jump.
+pub fn startBlock32(w: *Writer, offset: i32) Writer.Error!void {
+    try emit(w, .{ .cmp_m8_imm8 = .{ data_pointer, 0 } });
+    try emit(w, .{ .jz_rel32 = offset });
+}
+
+/// Emits instructions to jump to the offset (in bytes) of the current cell is not 0.
+/// The last instruction is the jump.
+pub fn endBlock8(w: *Writer, offset: i8) Writer.Error!void {
+    try emit(w, .{ .cmp_m8_imm8 = .{ data_pointer, 0 } });
+    try emit(w, .{ .jnz_rel8 = offset });
+}
+
+/// Emits instructions to jump to the offset (in bytes) of the current cell is not 0.
+/// The last instruction is the jump.
+pub fn endBlock32(w: *Writer, offset: i32) Writer.Error!void {
+    try emit(w, .{ .cmp_m8_imm8 = .{ data_pointer, 0 } });
+    try emit(w, .{ .jnz_rel32 = offset });
 }
 
 /// Emits a syscall to exit with status code 0.

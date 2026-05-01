@@ -1,39 +1,38 @@
 const std = @import("std");
 const Io = std.Io;
 
+const compiler = @import("compile.zig");
 const elf = @import("elf.zig");
-const x64 = @import("x64_linux.zig");
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
     const cwd = Io.Dir.cwd();
 
-    const file = try cwd.createFile(io, "test", .{ .truncate = true });
-    defer file.close(io);
-    const file_buf = try arena.alloc(u8, 64 * 1024);
-    defer arena.free(file_buf);
-    var f = file.writer(io, file_buf);
-    const w = &f.interface;
+    const read_buf = try arena.alloc(u8, 64 * 1024);
+    const write_buf = try arena.alloc(u8, 64 * 1024);
+
+    const src_file = try cwd.openFile(io, "test.bf", .{ .allow_directory = false });
+    defer src_file.close(io);
+    var src = src_file.reader(io, read_buf);
+
+    const out_file = try cwd.createFile(io, "test", .{ .truncate = true });
+    defer out_file.close(io);
+    var out = out_file.writer(io, write_buf);
 
     // Emit code
-    try f.seekToUnbuffered(elf.TEXT_OFFSET);
-    try x64.prologue(w, 0x10000);
-    //
-    for (0..3) |_| {
-        try x64.incPtr(w);
-        try x64.getChar(w);
-        try x64.putChar(w);
-        try x64.inc(w);
-        try x64.decPtr(w);
-        try x64.dec(w);
-    }
-    //
-    try x64.exit(w);
+    try out.seekToUnbuffered(elf.TEXT_OFFSET);
+    const diag = try compiler.compile(
+        init.gpa,
+        &src.interface,
+        &out,
+        .{ .data_size = 0x10000 },
+    );
+    _ = diag;
 
     // Write elf header
-    const text_len = f.logicalPos() - elf.TEXT_OFFSET;
-    try f.seekTo(0);
-    try elf.emitElfHeadersOnly(w, text_len, .{});
-    try f.flush();
+    const text_len = out.logicalPos() - elf.TEXT_OFFSET;
+    try out.seekTo(0);
+    try elf.emitElfHeadersOnly(&out.interface, text_len, .{});
+    try out.flush();
 }

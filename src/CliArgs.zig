@@ -24,6 +24,8 @@ const Temp = struct {
 };
 
 pub fn parse(io: std.Io, argv: []const [:0]const u8) @This() {
+    var stdout = std.Io.File.stdout().writer(io, &.{});
+
     var args: Temp = .{};
     var p: Parser = .init(argv);
     while (p.next() catch p.unexpectedValue()) |arg| switch (arg) {
@@ -36,9 +38,11 @@ pub fn parse(io: std.Io, argv: []const [:0]const u8) @This() {
         },
         .option => |opt| {
             if (opt.match("-h") or opt.match("--help")) {
-                printHelp(io, p);
+                printHelp(&stdout.interface, p);
             } else if (opt.match("-v") or opt.match("--version")) {
-                @panic("TODO");
+                stdout.interface.writeAll(@import("options").version ++ "\n") catch {};
+                stdout.flush() catch {};
+                std.process.exit(0);
             } else if (opt.match("--stdin")) {
                 args.stdin = true;
             } else if (opt.match("-o")) {
@@ -58,7 +62,7 @@ pub fn parse(io: std.Io, argv: []const [:0]const u8) @This() {
     } else if (args.src) |src| {
         if (src.len == 0) std.process.fatal("Source file path cannot be empty", .{});
         final.src = .{ .file = src };
-    } else printHelp(io, p);
+    } else printHelp(&stdout.interface, p);
 
     if (args.out) |out| {
         if (out.len == 0) std.process.fatal("Output file path cannot be empty", .{});
@@ -82,9 +86,8 @@ pub fn parse(io: std.Io, argv: []const [:0]const u8) @This() {
     return final;
 }
 
-fn printHelp(io: std.Io, parser: Parser) noreturn {
-    var stdout = std.Io.File.stdout().writer(io, &.{});
-    stdout.interface.print(
+fn printHelp(stdout: *std.Io.Writer, parser: Parser) noreturn {
+    stdout.print(
         \\Usage: {[bin]s} [options] SOURCE
         \\
         \\The Birdbox Brainfuck compiler.
@@ -101,6 +104,7 @@ fn printHelp(io: std.Io, parser: Parser) noreturn {
         \\-m, --memory   The amount of memory cells allocated (default: {[mem]s}).
         \\
     , .{ .bin = parser.bin_name, .mem = (Temp{}).memory }) catch {};
+    stdout.flush() catch {};
     std.process.exit(0);
 }
 

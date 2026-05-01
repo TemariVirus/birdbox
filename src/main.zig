@@ -20,23 +20,19 @@ pub fn main(init: std.process.Init) !void {
     try f.seekToUnbuffered(elf.TEXT_OFFSET);
     try x64.prologue(w, 0x10000);
     //
-    for (0..'A') |_| {
-        try x64.inc(w);
-    }
-    for (0..26) |_| {
+    for (0..3) |_| {
+        try x64.incPtr(w);
+        try x64.getChar(w);
         try x64.putChar(w);
         try x64.inc(w);
+        try x64.decPtr(w);
+        try x64.dec(w);
     }
-    try x64.incPtr(w);
-    for (0..'\n') |_| {
-        try x64.inc(w);
-    }
-    try x64.putChar(w);
     //
     try x64.exit(w);
-    const text_len = f.logicalPos() - elf.TEXT_OFFSET;
 
     // Write elf header
+    const text_len = f.logicalPos() - elf.TEXT_OFFSET;
     try f.seekTo(0);
     try elf.emitElfHeadersOnly(w, text_len, .{});
     try f.flush();

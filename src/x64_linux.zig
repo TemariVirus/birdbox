@@ -2,6 +2,8 @@ const std = @import("std");
 const syscalls = std.os.linux.syscalls.X64;
 const Writer = std.Io.Writer;
 
+const data_pointer: R64 = .rbx;
+
 const R32 = enum(u4) {
     eax = 0,
     ecx = 1,
@@ -126,11 +128,13 @@ const Instruction = union(enum) {
     syscall: void,
 };
 
-const data_pointer: R64 = .rbx;
-
 fn emit(w: *Writer, self: Instruction) Writer.Error!void {
     emit: switch (self) {
         .mov_r32_imm32 => |in| {
+            if (in.@"1" == 0) {
+                continue :emit .{ .xor_r32_r32 = .{ in.@"0", in.@"0" } };
+            }
+
             if (in.@"0".isHigh()) {
                 try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh() }));
             }
@@ -141,12 +145,21 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
             try w.writeInt(u32, in.@"1", .little);
         },
         .mov_r64_imm64 => |in| {
+            // Upper 32 bits are zeroed out automatically
+            if (in.@"1" == 0) {
+                continue :emit .{ .xor_r32_r32 = .{
+                    @enumFromInt(@intFromEnum(in.@"0")),
+                    @enumFromInt(@intFromEnum(in.@"0")),
+                } };
+            }
             if (in.@"1" <= std.math.maxInt(u32)) {
-                // Upper 32 bits are zeroed out automatically
                 continue :emit .{ .mov_r32_imm32 = .{
                     @enumFromInt(@intFromEnum(in.@"0")),
                     @intCast(in.@"1"),
                 } };
+            }
+            if (in.@"1" == std.math.maxInt(u64)) {
+                continue :emit .{ .or_r64_imm8 = .{ in.@"0", std.math.maxInt(u8) } };
             }
 
             try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .w = true }));
@@ -238,13 +251,13 @@ pub fn prologue(w: *Writer, data_size: u64) Writer.Error!void {
 
 /// Allocates `len` bytes of memory, storing the start of the allocation in rax.
 fn alloc(w: *Writer, len: u64) Writer.Error!void {
-    try emit(w, .{ .mov_r32_imm32 = .{ .eax, @intFromEnum(syscalls.mmap) } });
-    try emit(w, .{ .xor_r32_r32 = .{ .edi, .edi } }); // Address = 0
+    try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.mmap) } });
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdi, 0 } }); // Address = 0
     try emit(w, .{ .mov_r64_imm64 = .{ .rsi, len } }); // Length
-    try emit(w, .{ .mov_r32_imm32 = .{ .edx, 0x03 } }); // Prot = RW
-    try emit(w, .{ .mov_r32_imm32 = .{ .r10d, 0x22 } }); // Flags = PRIVATE | ANNONYMOUS
-    try emit(w, .{ .or_r64_imm8 = .{ .r8, @bitCast(@as(i8, -1)) } }); // fd = -1
-    try emit(w, .{ .xor_r32_r32 = .{ .r9d, .r9d } }); // offset = 0
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 0x03 } }); // Prot = RW
+    try emit(w, .{ .mov_r64_imm64 = .{ .r10, 0x22 } }); // Flags = PRIVATE | ANNONYMOUS
+    try emit(w, .{ .mov_r64_imm64 = .{ .r8, @bitCast(@as(i64, -1)) } }); // fd = -1
+    try emit(w, .{ .mov_r64_imm64 = .{ .r9, 0 } }); // offset = 0
     try emit(w, .syscall);
 }
 
@@ -270,16 +283,25 @@ pub fn dec(w: *Writer) Writer.Error!void {
 
 /// Emits an instruction to output the current cell to stdout.
 pub fn putChar(w: *Writer) Writer.Error!void {
-    try emit(w, .{ .mov_r32_imm32 = .{ .eax, @intFromEnum(syscalls.write) } });
-    try emit(w, .{ .mov_r32_imm32 = .{ .edi, std.os.linux.STDOUT_FILENO } }); // fd
+    try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.write) } });
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdi, std.os.linux.STDOUT_FILENO } }); // fd
     try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
-    try emit(w, .{ .mov_r32_imm32 = .{ .edx, 1 } }); // Count = 1
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count = 1
+    try emit(w, .syscall);
+}
+
+/// Emits an instruction to write the next char from stdin to the current cell.
+pub fn getChar(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.read) } });
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdi, std.os.linux.STDIN_FILENO } }); // fd
+    try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count = 1
     try emit(w, .syscall);
 }
 
 /// Emits a syscall to exit with status code 0.
 pub fn exit(w: *Writer) Writer.Error!void {
-    try emit(w, .{ .xor_r32_r32 = .{ .edi, .edi } });
-    try emit(w, .{ .mov_r32_imm32 = .{ .eax, @intFromEnum(syscalls.exit) } });
+    try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.exit) } });
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdi, 0 } }); // status = 0
     try emit(w, .syscall);
 }

@@ -51,58 +51,61 @@ pub fn compile(
 
     var diag: Diagnostics = .{};
     // TODO: async read while writing?
-    while (r.takeByte()) |c| {
-        switch (c) {
-            '>' => x64.incPtr(writer) catch return fw.err.?,
-            '<' => x64.decPtr(writer) catch return fw.err.?,
-            '+' => x64.inc(writer) catch return fw.err.?,
-            '-' => x64.dec(writer) catch return fw.err.?,
-            '.' => x64.putChar(writer) catch return fw.err.?,
-            ',' => x64.getChar(writer) catch return fw.err.?,
-            '[' => {
-                // TODO: optimize near jumps with JZ rel8,
-                // by checking the reader buffer for dest
+    while (r.takeByte()) |c| : (diag.char += 1) switch (c) {
+        '>' => x64.incPtr(writer) catch return fw.err.?,
+        '<' => x64.decPtr(writer) catch return fw.err.?,
+        '+' => x64.inc(writer) catch return fw.err.?,
+        '-' => x64.dec(writer) catch return fw.err.?,
+        '.' => x64.putChar(writer) catch return fw.err.?,
+        ',' => x64.getChar(writer) catch return fw.err.?,
+        '[' => {
+            // TODO: optimize near jumps with JZ rel8,
+            // by checking the reader buffer for dest
 
-                // Can only be written later when we know the end of the block
-                _ = writer.writableArray(startBlock32_bytes) catch return fw.err.?;
-                try stack.append(gpa, .{
-                    .char = diag.char,
-                    .line = diag.line,
-                    .start = fw.logicalPos(),
-                });
-            },
-            ']' => {
-                const block = stack.pop() orelse {
-                    diag.err = Error.UnmatchedBracket;
-                    return diag;
-                };
-                const block_end = fw.logicalPos() + endBlock32_bytes;
-                const jump_offset = block_end - block.start;
-                if (jump_offset > std.math.maxInt(i32)) {
-                    diag.err = Error.JumpTooLong;
-                    return diag;
-                }
+            // Can only be written later when we know the end of the block
+            _ = writer.writableArray(startBlock32_bytes) catch return fw.err.?;
+            try stack.append(gpa, .{
+                .char = diag.char,
+                .line = diag.line,
+                .start = fw.logicalPos(),
+            });
+        },
+        ']' => {
+            const block = stack.pop() orelse {
+                diag.err = Error.UnmatchedBracket;
+                return diag;
+            };
+            const block_end = fw.logicalPos() + endBlock32_bytes;
+            const jump_offset = block_end - block.start;
+            if (jump_offset > std.math.maxInt(i32)) {
+                diag.err = Error.JumpTooLong;
+                return diag;
+            }
 
-                x64.endBlock32(writer, -@as(i32, @intCast(jump_offset))) catch return fw.err.?;
-                // TODO: don't flush if possible
+            const dist_to_start_block = fw.logicalPos() - (block.start - startBlock32_bytes);
+            if (dist_to_start_block <= fw.interface.end) {
+                // Don't seek to avoid flushing
+                var bw: Writer = .fixed(fw.interface.buffer[fw.interface.end - dist_to_start_block ..][0..startBlock32_bytes]);
+                x64.startBlock32(&bw, @intCast(jump_offset)) catch unreachable;
+            } else {
                 fw.seekTo(block.start - startBlock32_bytes) catch |err| return switch (err) {
                     error.WriteFailed => fw.err.?,
                     else => |seek_err| return seek_err,
                 };
                 x64.startBlock32(writer, @intCast(jump_offset)) catch return fw.err.?;
-                fw.seekTo(block_end) catch |err| return switch (err) {
+                fw.seekTo(block_end - endBlock32_bytes) catch |err| return switch (err) {
                     error.WriteFailed => fw.err.?,
                     else => |seek_err| return seek_err,
                 };
-            },
-            '\n' => {
-                diag.line += 1;
-                diag.char = 1;
-                continue;
-            },
-            else => {},
-        }
-        diag.char += 1;
+            }
+            x64.endBlock32(writer, -@as(i32, @intCast(jump_offset))) catch return fw.err.?;
+        },
+        '\n' => {
+            diag.line += 1;
+            diag.char = 0;
+            continue;
+        },
+        else => {},
     } else |err| switch (err) {
         Reader.Error.EndOfStream => {},
         else => return err,

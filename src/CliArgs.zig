@@ -5,6 +5,13 @@ const Parser = @import("lexopts").Parser;
 src: union(enum) {
     stdin: void,
     file: []const u8,
+
+    pub fn name(self: @This()) []const u8 {
+        return switch (self) {
+            .file => |n| n,
+            .stdin => "stdin",
+        };
+    }
 },
 out: []const u8,
 memory: u64,

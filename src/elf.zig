@@ -18,7 +18,11 @@ pub const EmitOptions = struct {
     page_size: u64 = 4096,
 };
 
-pub fn emitElfHeadersOnly(
+/// Format:
+/// * ELF header
+/// * Program headers
+/// * Text section
+pub fn emitElfHeaders(
     w: *Writer,
     text_len: u64,
     options: EmitOptions,

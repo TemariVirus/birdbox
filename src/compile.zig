@@ -44,7 +44,7 @@ pub fn compile(
     const endBlock32_bytes = comptime countBytes1(x64.endBlock32, 1);
 
     const writer: *Writer = &fw.interface;
-    try x64.prologue(writer, options.data_size);
+    x64.prologue(writer, options.data_size) catch return fw.err.?;
 
     var stack: std.ArrayList(Block) = .empty;
     defer stack.deinit(gpa);
@@ -53,18 +53,18 @@ pub fn compile(
     // TODO: async read while writing?
     while (r.takeByte()) |c| {
         switch (c) {
-            '>' => try x64.incPtr(writer),
-            '<' => try x64.decPtr(writer),
-            '+' => try x64.inc(writer),
-            '-' => try x64.dec(writer),
-            '.' => try x64.putChar(writer),
-            ',' => try x64.getChar(writer),
+            '>' => x64.incPtr(writer) catch return fw.err.?,
+            '<' => x64.decPtr(writer) catch return fw.err.?,
+            '+' => x64.inc(writer) catch return fw.err.?,
+            '-' => x64.dec(writer) catch return fw.err.?,
+            '.' => x64.putChar(writer) catch return fw.err.?,
+            ',' => x64.getChar(writer) catch return fw.err.?,
             '[' => {
                 // TODO: optimize near jumps with JZ rel8,
                 // by checking the reader buffer for dest
 
                 // Can only be written later when we know the end of the block
-                _ = try writer.writableArray(startBlock32_bytes);
+                _ = writer.writableArray(startBlock32_bytes) catch return fw.err.?;
                 try stack.append(gpa, .{
                     .char = diag.char,
                     .line = diag.line,
@@ -83,11 +83,17 @@ pub fn compile(
                     return diag;
                 }
 
-                try x64.endBlock32(writer, -@as(i32, @intCast(jump_offset)));
+                x64.endBlock32(writer, -@as(i32, @intCast(jump_offset))) catch return fw.err.?;
                 // TODO: don't flush if possible
-                try fw.seekTo(block.start - startBlock32_bytes);
-                try x64.startBlock32(writer, @intCast(jump_offset));
-                try fw.seekTo(block_end);
+                fw.seekTo(block.start - startBlock32_bytes) catch |err| return switch (err) {
+                    error.WriteFailed => fw.err.?,
+                    else => |seek_err| return seek_err,
+                };
+                x64.startBlock32(writer, @intCast(jump_offset)) catch return fw.err.?;
+                fw.seekTo(block_end) catch |err| return switch (err) {
+                    error.WriteFailed => fw.err.?,
+                    else => |seek_err| return seek_err,
+                };
             },
             '\n' => {
                 diag.line += 1;
@@ -108,7 +114,7 @@ pub fn compile(
         return diag;
     }
 
-    try x64.exit(writer);
+    x64.exit(writer) catch return fw.err.?;
     return diag;
 }
 

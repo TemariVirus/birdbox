@@ -72,19 +72,6 @@ const Rex = packed struct(u8) {
     unused4: u4 = 0x4,
 };
 
-// TODO: remove if not needed
-const Rex2 = packed struct(u16) {
-    unused0: u8 = 0xD5,
-    b3: bool = false,
-    x3: bool = false,
-    r3: bool = false,
-    w: bool = false,
-    b4: bool = false,
-    x4: bool = false,
-    r4: bool = false,
-    m0: bool = false,
-};
-
 const AddrMode = enum(u2) {
     /// Memory address in register
     mem0 = 0,

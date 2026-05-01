@@ -1,6 +1,7 @@
 const std = @import("std");
 const Io = std.Io;
 
+const CliArgs = @import("CliArgs.zig");
 const compiler = @import("compile.zig");
 const elf = @import("elf.zig");
 
@@ -9,14 +10,27 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const cwd = Io.Dir.cwd();
 
+    const argv = try init.minimal.args.toSlice(arena);
+    const args: CliArgs = .parse(io, argv);
+
     const read_buf = try arena.alloc(u8, 64 * 1024);
     const write_buf = try arena.alloc(u8, 64 * 1024);
 
-    const src_file = try cwd.openFile(io, "test.bf", .{ .allow_directory = false });
-    defer src_file.close(io);
+    const src_file = switch (args.src) {
+        .stdin => Io.File.stdin(),
+        .file => |path| try cwd.openFile(io, path, .{ .allow_directory = false }),
+    };
+    defer switch (args.src) {
+        .file => src_file.close(io),
+        .stdin => {},
+    };
     var src = src_file.reader(io, read_buf);
 
-    const out_file = try cwd.createFile(io, "test", .{ .truncate = true });
+    const out_file = try cwd.createFile(io, args.out, .{
+        .exclusive = false,
+        .truncate = true,
+        .permissions = .executable_file,
+    });
     defer out_file.close(io);
     var out = out_file.writer(io, write_buf);
 
@@ -26,8 +40,9 @@ pub fn main(init: std.process.Init) !void {
         init.gpa,
         &src.interface,
         &out,
-        .{ .data_size = 0x10000 },
+        .{ .data_size = args.memory },
     );
+    // TODO: print error with diag
     _ = diag;
 
     // Write elf header

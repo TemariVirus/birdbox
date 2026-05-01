@@ -1,6 +1,8 @@
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
+    const lexopts_mod = b.dependency("lexopts", .{}).module("lexopts");
+
     const exe = b.addExecutable(.{
         .name = "birdbox",
         .root_module = b.createModule(.{
@@ -9,6 +11,7 @@ pub fn build(b: *std.Build) void {
             .optimize = b.standardOptimizeOption(.{}),
         }),
     });
+    exe.root_module.addImport("lexopts", lexopts_mod);
     b.installArtifact(exe);
 
     const run_exe = b.addRunArtifact(exe);

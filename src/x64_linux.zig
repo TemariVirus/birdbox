@@ -291,12 +291,12 @@ pub fn prologue(w: *Writer, data_size: u64) Writer.Error!void {
 /// Allocates `len` bytes of memory, storing the start of the allocation in rax.
 fn alloc(w: *Writer, len: u64) Writer.Error!void {
     try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.mmap) } });
-    try emit(w, .{ .mov_r64_imm64 = .{ .rdi, 0 } }); // Address = 0
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdi, 0 } }); // Address
     try emit(w, .{ .mov_r64_imm64 = .{ .rsi, len } }); // Length
     try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 0x03 } }); // Prot = RW
     try emit(w, .{ .mov_r64_imm64 = .{ .r10, 0x22 } }); // Flags = PRIVATE | ANNONYMOUS
-    try emit(w, .{ .mov_r64_imm64 = .{ .r8, @bitCast(@as(i64, -1)) } }); // fd = -1
-    try emit(w, .{ .mov_r64_imm64 = .{ .r9, 0 } }); // offset = 0
+    try emit(w, .{ .mov_r64_imm64 = .{ .r8, @bitCast(@as(i64, -1)) } }); // fd
+    try emit(w, .{ .mov_r64_imm64 = .{ .r9, 0 } }); // offset
     try emit(w, .syscall);
 }
 
@@ -325,7 +325,7 @@ pub fn putChar(w: *Writer) Writer.Error!void {
     try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.write) } });
     try emit(w, .{ .mov_r64_imm64 = .{ .rdi, std.os.linux.STDOUT_FILENO } }); // fd
     try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
-    try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count = 1
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count
     try emit(w, .syscall);
 }
 
@@ -334,7 +334,7 @@ pub fn getChar(w: *Writer) Writer.Error!void {
     try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.read) } });
     try emit(w, .{ .mov_r64_imm64 = .{ .rdi, std.os.linux.STDIN_FILENO } }); // fd
     try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
-    try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count = 1
+    try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count
     try emit(w, .syscall);
 }
 

@@ -1,6 +1,12 @@
 .{
     .name = .birdbox,
     .version = "0.0.1",
+    .dependencies = .{
+        .lexopts = .{
+            .url = "git+https://codeberg.org/lukeflo/lexopts.git#7a4eb6ed60805996fece2d328e41611c106bcf19",
+            .hash = "lexopts-0.6.0-Zs2TZsNWAAD4BSi2fG_K5y-KBIhT8cSwvaMIw5i5Kfvm",
+        },
+    },
     .minimum_zig_version = "0.16.0",
     .paths = .{
         "build.zig",

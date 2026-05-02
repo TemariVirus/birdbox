@@ -13,7 +13,7 @@ pub const EmitOptions = struct {
     /// Base address of program
     base_addr: u64 = 0x1000000,
     /// Offset in bytes into .text section of entrypoint
-    entry_addr: u64 = 0,
+    entry_addr: u64,
     /// OS page size for aligning .text section
     page_size: u64 = 4096,
 };

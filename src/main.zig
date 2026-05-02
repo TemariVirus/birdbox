@@ -76,8 +76,14 @@ pub fn main(init: std.process.Init) void {
     // Write elf header
     const text_len = out.logicalPos() - elf.TEXT_OFFSET;
     out.seekTo(0) catch handleWriteError(out.err.?, args.out);
-    elf.emitElfHeaders(&out.interface, text_len, .{}) catch handleWriteError(out.err.?, args.out);
+    elf.emitElfHeaders(
+        &out.interface,
+        text_len,
+        .{ .entry_addr = compiler.ENTRY_ADDR },
+    ) catch handleWriteError(out.err.?, args.out);
     out.flush() catch handleWriteError(out.err.?, args.out);
+
+    std.process.cleanExit(io);
 }
 
 fn panic(comptime format: []const u8, args: anytype) noreturn {

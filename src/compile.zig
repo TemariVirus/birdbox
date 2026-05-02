@@ -34,6 +34,8 @@ const Block = struct {
     is_short: bool,
 };
 
+pub const ENTRY_ADDR = x64.countBytes(x64.routines);
+
 /// Reads Brainfuck code from `r` and writes the equivalent machine code to `w.writer()`.
 pub fn compile(
     gpa: Allocator,
@@ -44,12 +46,13 @@ pub fn compile(
     const max_lookahead = 512;
     std.debug.assert(r.buffer.len >= max_lookahead);
 
-    const startBlock8_bytes = comptime countBytes1(x64.startBlock8, 1);
-    const startBlock32_bytes = comptime countBytes1(x64.startBlock32, 1);
-    const endBlock8_bytes = comptime countBytes1(x64.endBlock8, 1);
-    const endBlock32_bytes = comptime countBytes1(x64.endBlock32, 1);
+    const startBlock8_bytes = comptime x64.countBytes1(x64.startBlock8, 1);
+    const startBlock32_bytes = comptime x64.countBytes1(x64.startBlock32, 1);
+    const endBlock8_bytes = comptime x64.countBytes1(x64.endBlock8, 1);
+    const endBlock32_bytes = comptime x64.countBytes1(x64.endBlock32, 1);
 
     const writer: *Writer = &fw.interface;
+    x64.routines(writer) catch return fw.err.?;
     x64.prologue(writer, options.data_size) catch return fw.err.?;
 
     var stack: std.ArrayList(Block) = .empty;
@@ -78,12 +81,12 @@ pub fn compile(
                     };
                 }
                 switch (r.buffer[seek]) {
-                    '>' => count += comptime countBytes(x64.incPtr),
-                    '<' => count += comptime countBytes(x64.decPtr),
-                    '+' => count += comptime countBytes(x64.inc),
-                    '-' => count += comptime countBytes(x64.dec),
-                    '.' => count += comptime countBytes(x64.putChar),
-                    ',' => count += comptime countBytes(x64.getChar),
+                    '>' => count += comptime x64.countBytes(x64.incPtr),
+                    '<' => count += comptime x64.countBytes(x64.decPtr),
+                    '+' => count += comptime x64.countBytes(x64.inc),
+                    '-' => count += comptime x64.countBytes(x64.dec),
+                    '.' => count += comptime x64.countBytes(x64.putChar),
+                    ',' => count += comptime x64.countBytes(x64.getChar),
                     '[' => {
                         count += startBlock8_bytes;
                         depth += 1;
@@ -163,18 +166,6 @@ pub fn compile(
 
     x64.exit(writer) catch return fw.err.?;
     return diag;
-}
-
-fn countBytes(f: anytype) u64 {
-    var discard: Writer.Discarding = .init(&.{});
-    _ = f(&discard.writer) catch unreachable;
-    return discard.fullCount();
-}
-
-fn countBytes1(f: anytype, n: anytype) u64 {
-    var discard: Writer.Discarding = .init(&.{});
-    _ = f(&discard.writer, n) catch unreachable;
-    return discard.fullCount();
 }
 
 fn startBlock(writer: *Writer, is_short: bool, jump_offset: u64) Writer.Error!void {

@@ -49,6 +49,9 @@ const R64 = enum(u4) {
     r14 = 14,
     r15 = 15,
 
+    /// For LEA src operand
+    pub const rip: R64 = @enumFromInt(5);
+
     pub fn isHigh(self: R64) bool {
         return @intFromEnum(self) > 7;
     }
@@ -109,6 +112,7 @@ const Instruction = union(enum) {
     inc_r64: R64,
     dec_m8: R64,
     dec_r64: R64,
+    lea_r64_m: struct { R64, R64, i32 },
     /// Sign-extended
     or_r64_imm8: struct { R64, i8 },
     xor_r32_r32: struct { R32, R32 },
@@ -118,8 +122,8 @@ const Instruction = union(enum) {
     jz_rel32: i32,
     jnz_rel32: i32,
     // TODO: which call to use?
-    // call_rel32: struct { i32 },
-    // call_r64: struct { R64 },
+    // call_rel32: i32,
+    call_r64: R64,
     ret: void,
     syscall: void,
 };
@@ -214,6 +218,16 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
                 .src = 1,
             }));
         },
+        .lea_r64_m => |in| {
+            try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .r = in.@"1".isHigh(), .w = true }));
+            try w.writeByte(0x8D); // Opcode
+            try w.writeByte(@bitCast(ModRM{
+                .mod = .mem0,
+                .dst = in.@"0".bits(),
+                .src = in.@"1".bits(),
+            }));
+            try w.writeInt(i32, in.@"2", .little);
+        },
         .or_r64_imm8 => |in| {
             try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .w = true }));
             try w.writeByte('\x83'); // Opcode
@@ -263,16 +277,49 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
             try w.writeAll("\x0F\x85"); // Opcode
             try w.writeInt(i32, rel, .little);
         },
+        .call_r64 => |r| {
+            if (r.isHigh()) {
+                try w.writeByte(@bitCast(Rex{ .b = r.isHigh() }));
+            }
+            try w.writeByte(0xFF); // Opcode
+            try w.writeByte(@bitCast(ModRM{
+                .mod = .reg,
+                .dst = 2,
+                .src = r.bits(),
+            }));
+        },
         .ret => try w.writeByte(0xC3),
         .syscall => try w.writeAll("\x0F\x05"),
     }
 }
 
-/// Emits the prologue to set up registers and memory cells
+pub fn countBytes(f: anytype) u64 {
+    var discard: Writer.Discarding = .init(&.{});
+    _ = f(&discard.writer) catch unreachable;
+    return discard.fullCount();
+}
+
+pub fn countBytes1(f: anytype, n: anytype) u64 {
+    var discard: Writer.Discarding = .init(&.{});
+    _ = f(&discard.writer, n) catch unreachable;
+    return discard.fullCount();
+}
+
+/// Emits assembly routines.
+pub fn routines(w: *Writer) Writer.Error!void {
+    try putCharRoutine(w);
+    try emit(w, .ret);
+    // TODO: make routine for getChar?
+}
+
+/// Emits the prologue to set up registers and memory cells.
 pub fn prologue(w: *Writer, data_size: u64) Writer.Error!void {
+    // Store address of putChar routine
+    const putChar_bytes: comptime_int = comptime countBytes(putCharRoutine);
+    try emit(w, .{ .lea_r64_m = .{ .rbp, .rip, -(putChar_bytes + 8) } });
+    // Allocate memory cells
     try alloc(w, data_size);
     try emit(w, .{ .mov_r64_r64 = .{ data_pointer, .rax } });
-    // TODO: make routines for putChar and getChar?
 }
 
 /// Allocates `len` bytes of memory, storing the start of the allocation in rax.
@@ -307,13 +354,17 @@ pub fn dec(w: *Writer) Writer.Error!void {
     try emit(w, .{ .dec_m8 = data_pointer });
 }
 
-/// Emits an instruction to output the current cell to stdout.
-pub fn putChar(w: *Writer) Writer.Error!void {
+fn putCharRoutine(w: *Writer) Writer.Error!void {
     try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.write) } });
     try emit(w, .{ .mov_r64_imm64 = .{ .rdi, std.os.linux.STDOUT_FILENO } }); // fd
     try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
     try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count
     try emit(w, .syscall);
+}
+
+/// Emits an instruction to output the current cell to stdout.
+pub fn putChar(w: *Writer) Writer.Error!void {
+    try emit(w, .{ .call_r64 = .rbp });
 }
 
 /// Emits an instruction to write the next char from stdin to the current cell.

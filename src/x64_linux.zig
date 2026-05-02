@@ -49,9 +49,6 @@ const R64 = enum(u4) {
     r14 = 14,
     r15 = 15,
 
-    /// For LEA src operand
-    pub const rip: R64 = @enumFromInt(5);
-
     pub fn isHigh(self: R64) bool {
         return @intFromEnum(self) > 7;
     }
@@ -112,7 +109,6 @@ const Instruction = union(enum) {
     inc_r64: R64,
     dec_m8: R64,
     dec_r64: R64,
-    lea_r64_m: struct { R64, R64, i32 },
     /// Sign-extended
     or_r64_imm8: struct { R64, i8 },
     xor_r32_r32: struct { R32, R32 },
@@ -121,9 +117,7 @@ const Instruction = union(enum) {
     jnz_rel8: i8,
     jz_rel32: i32,
     jnz_rel32: i32,
-    // TODO: which call to use?
-    // call_rel32: i32,
-    call_r64: R64,
+    call_rel32: i32,
     ret: void,
     syscall: void,
 };
@@ -218,16 +212,6 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
                 .src = 1,
             }));
         },
-        .lea_r64_m => |in| {
-            try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .r = in.@"1".isHigh(), .w = true }));
-            try w.writeByte(0x8D); // Opcode
-            try w.writeByte(@bitCast(ModRM{
-                .mod = .mem0,
-                .dst = in.@"0".bits(),
-                .src = in.@"1".bits(),
-            }));
-            try w.writeInt(i32, in.@"2", .little);
-        },
         .or_r64_imm8 => |in| {
             try w.writeByte(@bitCast(Rex{ .b = in.@"0".isHigh(), .w = true }));
             try w.writeByte('\x83'); // Opcode
@@ -277,16 +261,9 @@ fn emit(w: *Writer, self: Instruction) Writer.Error!void {
             try w.writeAll("\x0F\x85"); // Opcode
             try w.writeInt(i32, rel, .little);
         },
-        .call_r64 => |r| {
-            if (r.isHigh()) {
-                try w.writeByte(@bitCast(Rex{ .b = r.isHigh() }));
-            }
-            try w.writeByte(0xFF); // Opcode
-            try w.writeByte(@bitCast(ModRM{
-                .mod = .reg,
-                .dst = 2,
-                .src = r.bits(),
-            }));
+        .call_rel32 => |rel| {
+            try w.writeByte(0xE8); // Opcode
+            try w.writeInt(i32, rel, .little);
         },
         .ret => try w.writeByte(0xC3),
         .syscall => try w.writeAll("\x0F\x05"),
@@ -305,18 +282,20 @@ pub fn countBytes1(f: anytype, n: anytype) u64 {
     return discard.fullCount();
 }
 
+const ret_len = 1;
+const putChar_offset: comptime_int = 0;
+const getChar_offset: comptime_int = putChar_offset + countBytes(putCharRoutine) + ret_len;
+
 /// Emits assembly routines.
 pub fn routines(w: *Writer) Writer.Error!void {
     try putCharRoutine(w);
     try emit(w, .ret);
-    // TODO: make routine for getChar?
+    try getCharRoutine(w);
+    try emit(w, .ret);
 }
 
 /// Emits the prologue to set up registers and memory cells.
 pub fn prologue(w: *Writer, data_size: u64) Writer.Error!void {
-    // Store address of putChar routine
-    const putChar_bytes: comptime_int = comptime countBytes(putCharRoutine);
-    try emit(w, .{ .lea_r64_m = .{ .rbp, .rip, -(putChar_bytes + 8) } });
     // Allocate memory cells
     try alloc(w, data_size);
     try emit(w, .{ .mov_r64_r64 = .{ data_pointer, .rax } });
@@ -362,18 +341,32 @@ fn putCharRoutine(w: *Writer) Writer.Error!void {
     try emit(w, .syscall);
 }
 
+pub const putChar_pos_tresh = putChar_offset - std.math.minInt(i32) - 5;
 /// Emits an instruction to output the current cell to stdout.
-pub fn putChar(w: *Writer) Writer.Error!void {
-    try emit(w, .{ .call_r64 = .rbp });
+pub fn putChar(w: *Writer, pos: u64) Writer.Error!void {
+    if (pos <= putChar_pos_tresh) {
+        try emit(w, .{ .call_rel32 = @intCast(putChar_offset - @as(i64, @intCast(pos)) - 5) });
+    } else {
+        try putCharRoutine(w);
+    }
 }
 
-/// Emits an instruction to write the next char from stdin to the current cell.
-pub fn getChar(w: *Writer) Writer.Error!void {
+fn getCharRoutine(w: *Writer) Writer.Error!void {
     try emit(w, .{ .mov_r64_imm64 = .{ .rax, @intFromEnum(syscalls.read) } });
     try emit(w, .{ .mov_r64_imm64 = .{ .rdi, std.os.linux.STDIN_FILENO } }); // fd
     try emit(w, .{ .mov_r64_r64 = .{ .rsi, data_pointer } }); // Buf
     try emit(w, .{ .mov_r64_imm64 = .{ .rdx, 1 } }); // Count
     try emit(w, .syscall);
+}
+
+pub const getChar_pos_tresh = getChar_offset - std.math.minInt(i32) - 5;
+/// Emits an instruction to write the next char from stdin to the current cell.
+pub fn getChar(w: *Writer, pos: u64) Writer.Error!void {
+    if (pos <= getChar_pos_tresh) {
+        try emit(w, .{ .call_rel32 = @intCast(getChar_offset - @as(i64, @intCast(pos)) - 5) });
+    } else {
+        try getCharRoutine(w);
+    }
 }
 
 /// Emits instructions to jump to the offset (in bytes) of the current cell is 0.

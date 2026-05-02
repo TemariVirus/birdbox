@@ -51,6 +51,7 @@ pub fn compile(
     const endBlock8_bytes = comptime x64.countBytes1(x64.endBlock8, 1);
     const endBlock32_bytes = comptime x64.countBytes1(x64.endBlock32, 1);
 
+    const start = fw.logicalPos();
     const writer: *Writer = &fw.interface;
     x64.routines(writer) catch return fw.err.?;
     x64.prologue(writer, options.data_size) catch return fw.err.?;
@@ -65,8 +66,8 @@ pub fn compile(
         '<' => x64.decPtr(writer) catch return fw.err.?,
         '+' => x64.inc(writer) catch return fw.err.?,
         '-' => x64.dec(writer) catch return fw.err.?,
-        '.' => x64.putChar(writer) catch return fw.err.?,
-        ',' => x64.getChar(writer) catch return fw.err.?,
+        '.' => x64.putChar(writer, fw.logicalPos() - start) catch return fw.err.?,
+        ',' => x64.getChar(writer, fw.logicalPos() - start) catch return fw.err.?,
         '[' => {
             // Check if jump offset is < 128 bytes
             var startBlock_bytes = startBlock32_bytes;
@@ -85,8 +86,16 @@ pub fn compile(
                     '<' => count += comptime x64.countBytes(x64.decPtr),
                     '+' => count += comptime x64.countBytes(x64.inc),
                     '-' => count += comptime x64.countBytes(x64.dec),
-                    '.' => count += comptime x64.countBytes(x64.putChar),
-                    ',' => count += comptime x64.countBytes(x64.getChar),
+                    '.' => count +=
+                        if (fw.logicalPos() + count - start < x64.putChar_pos_tresh)
+                            comptime x64.countBytes1(x64.putChar, 0)
+                        else
+                            comptime x64.countBytes1(x64.putChar, x64.putChar_pos_tresh + 1),
+                    ',' => count +=
+                        if (fw.logicalPos() + count - start < x64.getChar_pos_tresh)
+                            comptime x64.countBytes1(x64.getChar, 0)
+                        else
+                            comptime x64.countBytes1(x64.getChar, x64.getChar_pos_tresh + 1),
                     '[' => {
                         count += startBlock8_bytes;
                         depth += 1;

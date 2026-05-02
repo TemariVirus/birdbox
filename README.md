@@ -25,11 +25,3 @@ When the last command is executed, the program exits with status code 0.
 A Brainfuck program has access to an array of 1-byte memory cells, accessed via the data pointer (which starts at 0). The amount of memory cells is decided by a compiler option. Attempting to access a memory cell outside of the array results in a segmentation fault.
 
 Characters other than the above commands are silently ignored by the compiler. You may use them to add comments to your code.
-
-## TODO
-
-- [x] implement all commands in x64 Linux backend
-- [x] compiler frontend
-- [ ] examples
-- [ ] PE/COFF binaries for Windows?
-- [ ] optimization passes?

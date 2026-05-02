@@ -60,7 +60,6 @@ pub fn compile(
     defer stack.deinit(gpa);
 
     var diag: Diagnostics = .{};
-    // TODO: async read while writing?
     while (r.takeByte()) |c| : (diag.char += 1) switch (c) {
         '>' => x64.incPtr(writer) catch return fw.err.?,
         '<' => x64.decPtr(writer) catch return fw.err.?,
